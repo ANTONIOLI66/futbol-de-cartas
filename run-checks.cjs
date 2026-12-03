@@ -1,6 +1,6 @@
 // Ejecuta todas las pruebas QA en orden. Si no hay servidor en 127.0.0.1:4173, arranca editor-preview.cjs.
 const {spawn,spawnSync}=require('node:child_process'),fs=require('node:fs'),path=require('node:path'),http=require('node:http');
-const CHECKS=['check-role-balance','check-tactical','check-ai','check-hand','check-game','check-duel-result','check-editor'];
+const CHECKS=['check-role-balance','check-tactical-deck','check-tactical','check-ai','check-hand','check-game','check-duel-result','check-editor'];
 const up=()=>new Promise(r=>http.get('http://127.0.0.1:4173/',res=>{res.resume();r(true);}).on('error',()=>r(false)));
 (async()=>{
   fs.mkdirSync(path.join(__dirname,'outputs'),{recursive:true});
