@@ -164,10 +164,12 @@ function renderTacticPicker(){
 function tacticalStatLabel(){return STAT_LABELS[tacticalStat()]||'Tiro';}
 function renderTacticalExtras(){
  let area=document.getElementById('tacticalArea');
- if(!area){area=document.createElement('div');area.id='tacticalArea';area.className='tactic-area';$('myCards').before(area);}
+ // Cabecera y selector Ritmo/Regate encima de los jugadores; las tácticas debajo (se miran menos).
+ if(!area){area=document.createElement('div');area.id='tacticalArea';area.className='tactic-area';$('myCards').after(area);}
+ let head=document.getElementById('tacticalHead');if(!head){head=document.createElement('div');head.id='tacticalHead';head.className='tactic-area';$('myCards').before(head);}
  let banner=document.getElementById('zoneBanner');if(!banner){banner=document.createElement('div');banner.id='zoneBanner';banner.className='zone-banner';document.getElementById('miniField').after(banner);}
  let discard=document.getElementById('discardPanel');if(!discard){discard=document.createElement('div');discard.id='discardPanel';discard.className='tactic-modal';discard.setAttribute('role','dialog');discard.setAttribute('aria-modal','true');document.body.append(discard);}
- area.hidden=banner.hidden=!isTactical();
+ area.hidden=head.hidden=banner.hidden=!isTactical();
  if(!isTactical()||!state.tactical){discard.hidden=true;return;}
  const t=state.tactical,locked=tacticalLocked(),ball=state.resultPending?state.battle.fromBall:state.ball,z=TacticalRules.zone(ball,'A');
  const initiator=tacticalInitiator(),cell=tacticalCell();
@@ -186,8 +188,8 @@ function renderTacticalExtras(){
    `<div class="stat-choice"><span>Casilla ${cell.label}: la IA ataca con <strong>${tacticalStatLabel()}</strong>; defiendes con el mismo atributo.</span></div>`;
  }
  const halftime=t.halftimeWindow&&!locked?`<button type="button" class="tactic-clear halftime-change" onclick="openTacticPicker('halftime')">Descanso · cambiar tácticas</button>`:'';
- area.innerHTML=`<div class="tactic-heading"><span class="hand-count">TU MANO ${t.A.hand.length}/${TacticalRules.HAND_LIMIT} · ${players} jugador${players===1?'':'es'} · ${tactics.length} táctica${tactics.length===1?'':'s'}</span><span class="tactic-counter">Tácticas: ${tacticalLeft('A')}/3 esta parte</span></div>${statPicker}
-  <div class="tactic-hand">${tactics.map(type=>`<button type="button" class="tactic-card" data-tactic="${type}" aria-pressed="${t.A.selected===type}" onclick="selectTactic('${type}')" ${locked||t.A.mustDiscard||!TacticalRules.eligible(type,tacticalStat(),'A',initiator,state.shotMode)?'disabled':''}><span class="tactic-kind">TÁCTICA</span><strong>${TacticalRules.TACTICS[type].name}</strong><small>${TacticalRules.TACTICS[type].text}</small></button>`).join('')||'<p class="tactical-note">No tienes tácticas en la mano ahora mismo.</p>'}</div>
+ head.innerHTML=`<div class="tactic-heading"><span class="hand-count">TU MANO ${t.A.hand.length}/${TacticalRules.HAND_LIMIT} · ${players} jugador${players===1?'':'es'} · ${tactics.length} táctica${tactics.length===1?'':'s'}</span><span class="tactic-counter">Tácticas: ${tacticalLeft('A')}/3 esta parte</span></div>${statPicker}`;
+ area.innerHTML=`<div class="tactic-hand">${tactics.map(type=>`<button type="button" class="tactic-card" data-tactic="${type}" aria-pressed="${t.A.selected===type}" onclick="selectTactic('${type}')" ${locked||t.A.mustDiscard||!TacticalRules.eligible(type,tacticalStat(),'A',initiator,state.shotMode)?'disabled':''}><span class="tactic-kind">TÁCTICA</span><strong>${TacticalRules.TACTICS[type].name}</strong><small>${TacticalRules.TACTICS[type].text}</small></button>`).join('')||'<p class="tactical-note">No tienes tácticas en la mano ahora mismo.</p>'}</div>
   <div class="tactic-actions"><button type="button" class="tactic-clear" onclick="selectTactic(null)" ${locked||!t.A.selected?'disabled':''}>Sin táctica</button>${halftime}</div>
   <p class="tactical-note">Una por equipo y jugada. Al usarla robas otra carta y queda gastada hasta el descanso. Las grises no se pueden usar ahora.</p>`;
  const best=Math.max(...tacticalCards('A').map(p=>tacticalParts(p,'A').total));
