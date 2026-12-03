@@ -23,8 +23,8 @@ const {chromium}=require('playwright');
  const start=await page.evaluate(()=>({v:state.tactical.version,A:state.tactical.A,B:state.tactical.B}));
  assert.equal(start.v,2);assert.deepEqual(start.A.chosen,['pared','colocado','desborde']);assert(R.validChoice(start.B.chosen));
  assert.equal(start.A.hand.length,6,'mano inicial de 5 + robo del primer turno');assert(R.playersIn(start.A.hand).length>=3);assert.equal(start.B.hand.length,6);
- await integrity();assert.equal(await page.locator('#tacticalArea .tactic-counter').innerText(),'Tácticas: 3/3 esta parte');
- assert.match(await page.locator('#tacticalArea .hand-count').innerText(),/TU MANO 6\/6/);
+ await integrity();assert.equal(await page.locator('#tacticalHead .tactic-counter').innerText(),'Tácticas: 3/3 esta parte');
+ assert.match(await page.locator('#tacticalHead .hand-count').innerText(),/TU MANO 6\/6/);
  assert.equal(await page.locator('[data-cell-key="4"] .sub').innerText(),'R/R');assert.equal(await page.locator('[data-cell-key="6"] .sub').innerText(),'R/R');
 
  // Estado controlado: todos los valores a 7 y manos fijas.
@@ -45,7 +45,7 @@ const {chromium}=require('playwright');
  const result=await page.evaluate(()=>({battle:state.battle,time:state.time,t:state.tactical,shot:state.shotMode}));
  assert.equal(result.battle.home.total,14);assert.equal(result.battle.home.zone,1);assert.equal(result.battle.home.tactic,2);assert.equal(result.time,3);
  assert.deepEqual(result.t.A.spent,['pared']);assert(!result.t.A.discard.includes('pared'));assert.equal(result.t.A.hand.length,6);assert(result.shot);
- assert.equal(await page.locator('#tacticalArea .tactic-counter').innerText(),'Tácticas: 2/3 esta parte');
+ assert.equal(await page.locator('#tacticalHead .tactic-counter').innerText(),'Tácticas: 2/3 esta parte');
  const frozen=await page.evaluate(()=>JSON.stringify(state.tactical));await page.reload();await page.waitForFunction(()=>state.resultPending);assert.equal(await page.evaluate(()=>JSON.stringify(state.tactical)),frozen);
 
  // A · Disparo: sin bonus de zona y Disparo colocado +1.
@@ -68,17 +68,17 @@ const {chromium}=require('playwright');
   if(!A.hand.includes('desborde')){A.pile=A.pile.filter(t=>t!=='desborde');A.spent=A.spent.filter(t=>t!=='desborde');const out=TacticalRules.playersIn(A.hand).length>3&&A.hand.length>=6?TacticalRules.playersIn(A.hand)[0]:null;if(out!=null){A.hand.splice(A.hand.indexOf(out),1);A.pile.push(out);}A.hand.push('desborde');}
   state.ball=ball;state.turn=turn;state.shotMode=false;state.shotAttacker=null;state.selectedCardId=null;state.pendingCpuCard=null;state.pendingDefenseCard=null;state.tactical.statChoice=null;state.tactical.responseKey=null;A.selected=null;state.tactical.B.selected=null;renderAll();},[ball,turn]);
  await reset(4,'A');await integrity();
- const buttons=page.locator('#tacticalArea .stat-choice button');assert.equal(await buttons.count(),2);assert(['ritmo','regate'].includes(await page.evaluate(()=>state.tactical.statChoice)));
- await page.locator('#tacticalArea .stat-choice button[data-stat="regate"]').click();assert.equal(await page.evaluate(()=>tacticalStat()),'regate');
+ const buttons=page.locator('#tacticalHead .stat-choice button');assert.equal(await buttons.count(),2);assert(['ritmo','regate'].includes(await page.evaluate(()=>state.tactical.statChoice)));
+ await page.locator('#tacticalHead .stat-choice button[data-stat="regate"]').click();assert.equal(await page.evaluate(()=>tacticalStat()),'regate');
  await page.evaluate(()=>selectCard(TacticalRules.playersIn(state.tactical.A.hand)[0]));
  assert.equal(await page.evaluate(()=>state.aiDecision.stat),'regate','la IA responde con Regate');assert.equal(await page.evaluate(()=>state.aiDecision.role),'defense');
  assert(!(await page.locator('#tacticalArea .tactic-card[data-tactic="desborde"]').isDisabled()),'Desborde vale con Regate');await page.locator('#tacticalArea .tactic-card[data-tactic="desborde"]').click();
  assert.match(await page.locator('#desktopBattleArena .home .battle-formula').innerText(),/^Regate 7.*táctica 2/);assert.match(await page.locator('#desktopBattleArena .battle-title').innerText(),/Regate/);
- await page.locator('#tacticalArea .stat-choice button[data-stat="ritmo"]').click();assert.equal(await page.evaluate(()=>state.aiDecision.stat),'ritmo','cambiar de atributo recalcula la defensa');assert.equal(await page.evaluate(()=>tacticalType('A')),'desborde','Desborde sigue valiendo con Ritmo');
+ await page.locator('#tacticalHead .stat-choice button[data-stat="ritmo"]').click();assert.equal(await page.evaluate(()=>state.aiDecision.stat),'ritmo','cambiar de atributo recalcula la defensa');assert.equal(await page.evaluate(()=>tacticalType('A')),'desborde','Desborde sigue valiendo con Ritmo');
  await page.screenshot({path:path.join(__dirname,'outputs/tactical-stat-choice-mobile.png'),fullPage:true});
  // La CPU ataca en la casilla 6 y elige el atributo; tú no tienes botones.
  await reset(6,'B');const cpuStat=await page.evaluate(()=>({choice:state.tactical.statChoice,ai:state.aiDecision.stat,role:state.aiDecision.role}));
- assert(['ritmo','regate'].includes(cpuStat.choice));assert.equal(cpuStat.choice,cpuStat.ai);assert.equal(cpuStat.role,'attack');assert.equal(await page.locator('#tacticalArea .stat-choice button').count(),0);assert.match(await page.locator('#tacticalArea .stat-choice').innerText(),/la IA ataca con/);
+ assert(['ritmo','regate'].includes(cpuStat.choice));assert.equal(cpuStat.choice,cpuStat.ai);assert.equal(cpuStat.role,'attack');assert.equal(await page.locator('#tacticalHead .stat-choice button').count(),0);assert.match(await page.locator('#tacticalHead .stat-choice').innerText(),/la IA ataca con/);
 
  // C/E · Límite de mano: con 7 cartas hay que descartar antes de jugar.
  await reset(5,'A');await page.evaluate(()=>{const A=state.tactical.A;while(A.hand.length<7){if(!A.pile.length){A.pile=A.discard;A.discard=[];}A.hand.push(A.pile.shift());}A.mustDiscard=TacticalRules.needsDiscard(A);renderAll();});
@@ -92,7 +92,7 @@ const {chromium}=require('playwright');
  await page.evaluate(()=>{const old=d6;d6=()=>3;playTurn();d6=old;});await page.waitForFunction(()=>state.duelPhase==='result');
  const half=await page.evaluate(()=>({time:state.time,A:state.tactical.A.spent.length,B:state.tactical.B.spent.length,w:state.tactical.halftimeWindow,log:state.log.join('|')}));
  assert.equal(half.time,45);assert.equal(half.A,0);assert.equal(half.B,0);assert(half.w);assert.match(half.log,/DESCANSO: las tácticas gastadas vuelven/);await integrity();
- await page.locator('#desktopBattleArena .next-duel').click();assert.equal(await page.locator('#tacticalArea .tactic-counter').innerText(),'Tácticas: 3/3 esta parte');
+ await page.locator('#desktopBattleArena .next-duel').click();assert.equal(await page.locator('#tacticalHead .tactic-counter').innerText(),'Tácticas: 3/3 esta parte');
  await page.evaluate(()=>{if(state.tactical.A.mustDiscard)discardTacticalCard(TacticalRules.playersIn(state.tactical.A.hand)[0]);});
  await page.locator('#tacticalArea .halftime-change').click();await modal.waitFor({state:'visible'});assert.match(await modal.innerText(),/Descanso/);
  const current=await page.evaluate(()=>state.tactical.A.chosen);await modal.locator(`.tactic-pick[data-tactic="${current[0]}"]`).click();await modal.locator('.tactic-pick[data-tactic="presion"]').click();await modal.locator('.tactic-confirm').click();
