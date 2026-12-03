@@ -89,7 +89,100 @@
     return {card:best.card,win:best.win,tie:best.tie,score:best.score,reserveCost:best.cost,horizon,reason,reserveStat,
       estimate:ctx.role==='attack',role:ctx.role,stat:ctx.stat,version:'hand-planner-v1'};
   }
-  const api={choose,duelOdds,shotChance,resetHorizon,futureWeights,opportunityCost};
+  /* ---------------- Modo táctico ---------------- */
+  // Precio de gastar una táctica: depende de cuántas quedan sin gastar esta parte y de los turnos
+  // que faltan para el descanso o el final. Al principio de cada parte es caro; al final, casi gratis.
+  const TACTIC_PRICE=2.6;
+  function turnsLeftInHalf(minute){const boundary=minute<45?45:90;return Math.max(1,Math.round((boundary-minute)/3));}
+  function tacticCost(minute,tacticsLeft){
+    const turns=turnsLeftInHalf(minute),left=Math.max(1,tacticsLeft);
+    if(turns<=left)return 0;
+    // pressure: turnos sobrantes frente a tácticas; time: baja a 0 en los últimos turnos de la parte.
+    const pressure=1-left/turns,scarcity=1+.3*(3-left),time=Math.min(1,(turns-1)/10);
+    return TACTIC_PRICE*pressure*scarcity*time;
+  }
+  // Probabilidad de que el atacante (total conocido) llegue a la línea de tiro sin tácticas defensivas,
+  // y valor esperado de Cobertura / Fuera de juego frente a ese ataque.
+  function defensiveValue(rules,type,{ball,attacker,attackTotal,defendTotal,opponentGoal}){
+    const defender=attacker==='A'?'B':'A';let reach=0,value=0;
+    for(let a=1;a<=6;a++)for(let b=1;b<=6;b++){
+      const margin=attackTotal+a-defendTotal-b;if(margin<=0)continue;
+      const plain=rules.movement(ball,attacker,margin,null,defender),withTactic=rules.movement(ball,attacker,margin,type,defender);
+      const plainShot=plain.ball===0||plain.ball===10,tacticShot=withTactic.ball===0||withTactic.ball===10;
+      if(plainShot)reach++;
+      value+=((plainShot&&!tacticShot)?5*opponentGoal+1:0)+.55*Math.max(0,plain.travel-withTactic.travel);
+    }
+    return {reach:reach/36,value:value/36};
+  }
+  // Decisión completa de la CPU en el modo táctico: jugador, táctica opcional y (en las casillas
+  // de elección) el atributo. Al atacar no conoce la carta rival; al defender conoce el ataque.
+  function chooseTactical(ctx){
+    const rules=ctx.rules,side=ctx.side,other=side==='A'?'B':'A',shot=!!ctx.shot;
+    const initiator=ctx.role==='defense'?other:side,direction=side==='B'?1:-1;
+    const hand=ctx.hand||[];if(!hand.length)return null;
+    const stats=ctx.role==='attack'&&ctx.statOptions?.length?ctx.statOptions:[ctx.stat];
+    const cost=tacticCost(ctx.minute,ctx.tacticsLeft??(ctx.tactics||[]).length);
+    const opponentGoal=shotChance(max(ctx.opponentRoster||ctx.opponents||[],'tiro'),ctx.ownKeeper);
+    const results=[];
+    for(const stat of stats){
+      const shadow=(p,s,type)=>({...p,[stat]:rules.parts(p,{side:s,stat,ball:ctx.ball,type,initiator,shot}).total});
+      const known=ctx.known?shadow(ctx.known.card,other,ctx.known.type):null;
+      const options=[null,...new Set((ctx.tactics||[]).filter(type=>rules.eligible(type,stat,side,initiator,shot)))];
+      for(const type of options){
+        const decision=choose({cards:hand.map(p=>shadow(p,side,type)),stat,role:ctx.role,knownOpponent:known,
+          opponents:(ctx.opponents||[]).map(p=>shadow(p,other,null)),roster:ctx.roster,opponentRoster:ctx.opponentRoster,
+          opponentKeeper:ctx.opponentKeeper,ownKeeper:ctx.ownKeeper,board:ctx.board,ball:ctx.ball,direction,minute:ctx.minute,noHalfReset:true});
+        let score=decision.score,extra=null;
+        if(type)score-=cost;
+        if(type==='cobertura'||type==='fuera'){
+          // Se guardan para cuando el rival puede llegar a la línea de tiro.
+          if(!known)continue;
+          extra=defensiveValue(rules,type,{ball:ctx.ball,attacker:other,attackTotal:known[stat],defendTotal:decision.card[stat],opponentGoal});
+          if(extra.reach<=0)continue;
+          score+=extra.value*1.6;
+        }
+        results.push({type,stat,decision,score,extra});
+      }
+    }
+    results.sort((a,b)=>b.score-a.score||(a.type?1:0)-(b.type?1:0));
+    const pick=results[0],card=hand.find(p=>p.id===pick.decision.card.id);
+    let reason=pick.decision.reason;
+    if(pick.type)reason+='; usa '+rules.TACTICS[pick.type].name+(cost<.3?' (queda poco para el '+(ctx.minute<45?'descanso':'final')+')':'');
+    else if((ctx.tactics||[]).length)reason+='; guarda sus tácticas';
+    return {card,type:pick.type,stat:pick.stat,tacticCost:cost,decision:{...pick.decision,reason,card:undefined,cardId:card.id,tactic:pick.type,stat:pick.stat}};
+  }
+  // Elección de las 3 tácticas según la plantilla (y el marcador en el descanso).
+  function pickTactics(roster,{scoreDiff=0}={}){
+    const avgTop=(stat,n=3)=>{const v=roster.map(p=>value(p,stat)).sort((a,b)=>b-a).slice(0,n);return v.reduce((s,x)=>s+x,0)/Math.max(1,v.length);};
+    const avg=stat=>roster.reduce((s,p)=>s+value(p,stat),0)/Math.max(1,roster.length);
+    const scores={
+      presion:1.0+.15*(6.5-avg('defensa')),
+      desborde:.95+.12*(Math.max(avgTop('ritmo'),avgTop('regate'))-7),
+      pared:.8+.15*(avgTop('pase')-7),
+      fuera:.85+.15*(6.5-avg('defensa')),
+      cobertura:.7+.1*(6.5-avg('fisico')),
+      colocado:.9+.15*(avgTop('tiro')-7)
+    };
+    if(scoreDiff<0){scores.pared+=.25;scores.desborde+=.25;scores.colocado+=.3;}
+    if(scoreDiff>0){scores.fuera+=.25;scores.cobertura+=.3;scores.presion+=.15;}
+    return Object.keys(scores).sort((a,b)=>scores[b]-scores[a]).slice(0,3);
+  }
+  // Descarte por límite de mano: la carta de menor valor esperado.
+  function chooseDiscard({hand,tactics=[],minute,tacticsLeft,rules}){
+    const players=hand||[],stats=STATS.filter(s=>s!=='tiro');
+    // Valor de un jugador: lo que aporta frente al resto de la mano en cada atributo, más su tiro.
+    const playerValue=p=>{const others=players.filter(o=>o.id!==p.id);
+      return stats.reduce((s,stat)=>s+Math.max(0,value(p,stat)-max(others,stat)+1)*(stat==='pase'||stat==='defensa'?1.1:1),0)+.4*value(p,'tiro')+.2*value(p,'ritmo')+.2*value(p,'regate');};
+    const turns=turnsLeftInHalf(minute);
+    if(tactics.length&&(players.length<=(rules?.MIN_START_PLAYERS||3)||turns<=1)){
+      // Pocas cartas de campo o la parte acaba: se suelta la táctica menos útil.
+      const order=['cobertura','fuera','pared','colocado','desborde','presion'];
+      return {token:[...tactics].sort((a,b)=>order.indexOf(a)-order.indexOf(b))[0],kind:'tactic'};
+    }
+    const worst=[...players].sort((a,b)=>playerValue(a)-playerValue(b)||a.id-b.id)[0];
+    return {token:worst.id,kind:'player'};
+  }
+  const api={choose,duelOdds,shotChance,resetHorizon,futureWeights,opportunityCost,tacticCost,turnsLeftInHalf,defensiveValue,chooseTactical,pickTactics,chooseDiscard};
   if(typeof module!=='undefined'&&module.exports)module.exports=api;
   if(root)root.CardAI=api;
 })(typeof window!=='undefined'?window:null);
