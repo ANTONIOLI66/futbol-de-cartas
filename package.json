@@ -4,7 +4,8 @@
   "description": "Solo para QA local. El juego no necesita npm para ejecutarse: dist/ es estático.",
   "scripts": {
     "serve": "node editor-preview.cjs",
-    "test": "node run-checks.cjs"
+    "test": "node run-checks.cjs",
+    "sim": "node tools/sim-tactical.cjs"
   },
   "devDependencies": {
     "playwright": "1.62.1"

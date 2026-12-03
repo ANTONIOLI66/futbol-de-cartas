@@ -1,14 +1,16 @@
 // Simplified equal-stat sensitivity experiment, not a claim of complete tactical balance.
+// v2: mazo único (10 jugadores + 3 tácticas que aquí no se juegan), robo de 1 por turno, límite de 6, disparo sin bonus de zona.
 const R=require('./work/site/dist/tactical-rules.js');
 function rng(seed){return ()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};}
 function squad(counts,offset){return Object.entries(counts).flatMap(([role,n])=>Array.from({length:n},()=>({id:++offset,role})));}
-// Use globally unique sequential IDs within each side (the flatMap callback's offset is shared).
-function game(seed,countsA,countsB){const random=rng(seed),cards={A:squad(countsA,0),B:squad(countsB,100)},decks={A:R.playerDeck(cards.A,random),B:R.playerDeck(cards.B,random)},score={A:0,B:0};let ball=5,turn=seed%2?'A':'B',shot=false;
+const NO_TACTICS=['pared','presion','fuera'];
+function game(seed,countsA,countsB){const random=rng(seed),cards={A:squad(countsA,0),B:squad(countsB,100)},decks={A:R.newDeck(cards.A,NO_TACTICS,random),B:R.newDeck(cards.B,NO_TACTICS,random)},score={A:0,B:0};let ball=5,turn=seed%2?'A':'B',shot=false;
  for(let t=0;t<30;t++){
-  const choose=side=>decks[side].hand.map(id=>cards[side].find(p=>p.id===id)).sort((a,b)=>R.zoneBonus(b,ball,side)-R.zoneBonus(a,ball,side))[0];
+  for(const side of ['A','B']){R.draw(decks[side],random);while(R.needsDiscard(decks[side])){const tac=R.tacticsIn(decks[side].hand);R.discardCard(decks[side],tac.length?tac[0]:R.playersIn(decks[side].hand)[0]);}R.ensurePlayer(decks[side],random);}
+  const choose=side=>R.playersIn(decks[side].hand).map(id=>cards[side].find(p=>p.id===id)).sort((a,b)=>R.zoneBonus(b,ball,side)-R.zoneBonus(a,ball,side))[0];
   const die=()=>1+Math.floor(random()*6);
-  if(shot){const shooter=choose(turn),other=turn==='A'?'B':'A',attack=7+R.zoneBonus(shooter,ball,turn)+die(),save=7+die();R.consumePlayer(decks[turn],shooter.id,random);if(attack>save){score[turn]++;turn=other;}else if(save-attack>=3)turn=other;ball=5;shot=false;}
-  else{const a=choose('A'),b=choose('B'),diff=R.zoneBonus(a,ball,'A')+die()-R.zoneBonus(b,ball,'B')-die();R.consumePlayer(decks.A,a.id,random);R.consumePlayer(decks.B,b.id,random);if(!diff)turn=turn==='A'?'B':'A';else{turn=diff>0?'A':'B';ball=R.movement(ball,turn,Math.abs(diff),null,turn==='A'?'B':'A').ball;shot=ball===0||ball===10;}}
+  if(shot){const shooter=choose(turn),attack=7+die(),save=7+die();R.playPlayer(decks[turn],shooter.id);const out=R.shotOutcome({initiator:turn,shotTotal:attack,saveTotal:save});if(out.goal)score[turn]++;turn=out.turn;ball=5;shot=false;}
+  else{const a=choose('A'),b=choose('B'),out=R.duelOutcome({ball,initiator:turn,totalA:7+R.zoneBonus(a,ball,'A')+die(),totalB:7+R.zoneBonus(b,ball,'B')+die()});R.playPlayer(decks.A,a.id);R.playPlayer(decks.B,b.id);turn=out.turn;ball=out.ball;shot=out.shot;}
  }return score;
 }
 const standard={DEF:4,MED:3,DEL:3};

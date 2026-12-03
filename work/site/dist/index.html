@@ -720,7 +720,7 @@ select{
       </div>
     </div>
 
-    <div class="mode-choice"><label for="matchMode">Modo de partido</label><select id="matchMode"><option value="classic">Clásico · todas las cartas</option><option value="tactical">Táctico · mano, zonas y eventos · beta</option></select><p>Modo táctico: 4 jugadores en mano (al menos uno de cada rol al empezar), 2 tácticas iniciales, una táctica cada 3 duelos (máximo 3). 3 casillas por zona; +1 de posición, también al disparar. Una táctica por equipo y duelo. El descanso conserva las manos.</p><p>Formación táctica común: 4 DEF / 3 MED / 3 DEL. Si faltan posiciones se asignan provisionalmente por orden: 4 defensas, 3 medios y 3 delanteros; puedes corregirlas en el editor. El equilibrio de esta beta está en pruebas.</p></div>
+    <div class="mode-choice"><label for="matchMode">Modo de partido</label><select id="matchMode"><option value="classic">Clásico · todas las cartas</option><option value="tactical">Táctico · mano, zonas y eventos · beta</option></select><p>Modo táctico: antes del partido eliges 3 tácticas, que se barajan con tus 10 jugadores en un único mazo. Mano inicial de 5 (al menos 3 jugadores), robas 1 por turno y 1 más al usar una táctica; máximo 6 cartas. Cada táctica se usa una vez por parte y vuelve en el descanso. +1 de posición en los duelos (no al disparar). Las casillas 4 y 6 son «Ritmo o Regate» y elige el atacante.</p><p>Formación táctica común: 4 DEF / 3 MED / 3 DEL. Si faltan posiciones se asignan provisionalmente por orden: 4 defensas, 3 medios y 3 delanteros; puedes corregirlas en el editor. El equilibrio de esta beta está en pruebas.</p></div>
     <div class="top-actions" style="margin-top:14px">
       <button class="btn" id="startMatchBtn" type="button" disabled>Jugar partido suelto</button>
     </div>
@@ -999,9 +999,22 @@ async function refreshResumeButton(){
     $("resumeMatchBtn").classList.toggle("hidden",!saved?.state?.homeTeam);
   }catch(_){ $("resumeMatchBtn").classList.add("hidden"); }
 }
+// Una partida táctica de una versión anterior (mazo de 4 jugadores + mazo táctico) no es compatible:
+// se avisa, se borra el guardado y se ofrece empezar una nueva. Las partidas clásicas no se tocan.
+function discardOutdatedTacticalSave(){
+  saveQueue=saveQueue.catch(()=>{}).then(()=>deleteValue("activeMatch"));
+  saveQueue.then(refreshResumeButton).catch(()=>{});
+  try{localStorage.removeItem(QUICK_SAVE);}catch(_){ }
+  rememberScreen('menu');
+  $("gamePanel").classList.add("hidden");$("setupPanel").classList.remove("hidden");
+  $('matchMode').value='tactical';
+  $('dbStatus').textContent='Tu partida táctica guardada es de una versión anterior del modo táctico y no se puede continuar. Pulsa «Empezar partido» para jugar una nueva con las reglas actuales.';
+  $('dbStatus').classList.add('outdated-save');
+}
 async function resumeSavedMatch(){
   const saved=await latestSavedMatch();
   if(!saved?.state?.homeTeam) return;
+  if(saved.state.mode==='tactical'&&saved.state.tactical?.version!==TACTICAL_VERSION){discardOutdatedTacticalSave();return;}
   Object.assign(state,saved.state);
   state.mode=saved.state.mode||'classic';state.tactical=saved.state.tactical||null;configurePitch();
   $('matchMode').value=state.mode;
@@ -1109,7 +1122,9 @@ function updateSetupPreview(){
 function availableHomeCards(){return isTactical()?tacticalCards('A'):state.homeCards.filter(c=>!state.usedHome.includes(c.id))}
 function availableAwayCards(){return isTactical()?tacticalCards('B'):state.awayCards.filter(c=>!state.usedAway.includes(c.id))}
 function getSelectedCard(){return state.homeCards.find(c=>c.id===state.selectedCardId)||null}
-function getCellStat(index){const cell=BOARD.find(c=>c.key===index); return cell?.stat||null}
+function getCellStat(index){const cell=BOARD.find(c=>c.key===index); if(cell?.choice&&isTactical()&&index===state.ball)return TacticalRules.cellStat(BOARD,index,state.tactical?.statChoice); return cell?.stat||null}
+// Etiqueta de una casilla: en el táctico, las casillas 4 y 6 son "Ritmo o Regate" hasta que el atacante elige.
+function cellStatLabel(index){const cell=BOARD.find(c=>c.key===index); if(cell?.choice&&!(index===state.ball&&state.tactical?.statChoice))return cell.choice.map(s=>STAT_LABELS[s]).join(' o '); return STAT_LABELS[getCellStat(index)]}
 function getCpuBestResponse(cards, stat, side="B", knownOpponent=null){
   if(!cards?.length && state.homeTeam && !state.matchEnded){
     ensureDeckResetIfNeeded(side);
@@ -1244,6 +1259,7 @@ function startMatch(){
     if(chosen.some(t=>t.players.length!==10||!Object.entries({DEF:4,MED:3,DEL:3}).every(([role,count])=>t.players.filter(p=>p.role===role).length===count))){
       $('dbStatus').textContent='Para el modo táctico, cada equipo necesita 4 DEF, 3 MED y 3 DEL. Corrige las posiciones en el editor. El modo clásico no exige esa formación.';return;
     }
+    if(!tacticalStartChoice){openTacticPicker('start');return;}
   }
   state.mode=mode;state.tactical=null;configurePitch();
   cancelDuelAnimation();
@@ -1286,7 +1302,7 @@ function startMatch(){
   state.lastDice=null;
   state.battle=null;
   if(isTactical()){
-    initTactical();
+    initTactical(tacticalStartChoice);
     if([...state.homeCards,...state.awayCards].some(p=>p.role_provisional))addLog('Hay roles provisionales asignados por orden (4 DEF / 3 MED / 3 DEL). Corrígelos en el editor; no se ha modificado el JSON original.');
   }
 
@@ -1435,7 +1451,7 @@ function renderBattleResult(arenas){
   };
   const next=state.matchEnded?`Final del partido · ${state.score.A} − ${state.score.B}`:
     state.shotMode?`Siguiente: disparo de ${state.shotAttacker==='A'?state.homeTeam.team_name:state.awayTeam.team_name}`:
-    `Siguiente: ${STAT_LABELS[getCellStat(state.ball)]} · ${state.turn==='A'?'Atacas tú':'Ataca la IA'}`;
+    `Siguiente: ${cellStatLabel(state.ball)} · ${state.turn==='A'?'Atacas tú':'Ataca la IA'}`;
   const html=`<div class="duel-result ${rolling?'rolling':''} ${state.duelPhase==='reveal'?'result-reveal':''}">
     <div class="battle-title"><strong>${battle.title}</strong><span>${rolling?'TIRANDO DADOS':final?'PARTIDO TERMINADO':'RESULTADO'}</span></div>
     <div class="battle-versus">${portrait(battle.home,'home')}
@@ -1523,7 +1539,7 @@ function renderScoreboard(){
   if(rolling){$("diceTextMain").textContent='Tirando…';$("diceMain").textContent='🎲';}else animateDice();
 
   const currentCell=BOARD.find(c=>c.key===state.ball);
-  const cellText=currentCell.shoot ? "Línea de tiro" : STAT_LABELS[currentCell.stat];
+  const cellText=currentCell.shoot ? "Línea de tiro" : cellStatLabel(currentCell.key);
   $("ballInfo").textContent=`Balón en ${currentCell.label} · Casilla: ${cellText}`;
   $("centerInfo").textContent=`Centro variable: ${STAT_LABELS[currentCenterStat]}`;
   $("myTeamInfo").textContent=`Cartas disponibles: ${availableHomeCards().length}/10 · Cartas usadas: ${state.usedHome.length}/10`;
@@ -1538,7 +1554,7 @@ function renderMiniField(){
   const battle=state.resultPending?state.battle:null;
   const phase=battle?(state.duelPhase==='rolling'?`Balón en ${BOARD[battle.fromBall].label} · ${battle.label}`:
     battle.kind==='shot'?'El balón vuelve al centro':battle.fromBall===battle.toBall?'Empate · sin avance':`${BOARD[battle.fromBall].label} → ${BOARD[battle.toBall].label} · ${Math.abs(battle.toBall-battle.fromBall)} casillas`):
-    current?.shoot?"LÍNEA DE TIRO":`${state.turn==="A"?"ATAQUE LOCAL":"ATAQUE RIVAL"} · ${STAT_LABELS[current?.stat]||"JUGADA"}`;
+    current?.shoot?"LÍNEA DE TIRO":`${state.turn==="A"?"ATAQUE LOCAL":"ATAQUE RIVAL"} · ${cellStatLabel(visualBall)||"JUGADA"}`;
   // Mirror presentation only: home attacks key 0 (right), CPU key 12 (left).
   el.innerHTML=`<div class="field-caption">${phase}</div>`+[...BOARD].reverse().map(cell=>{
     const sub=cell.shoot ? "TIR" : ({ritmo:'RIT',fisico:'FÍS',defensa:'DEF',regate:'REG',pase:'PAS',tiro:'TIR'}[cell.stat]||'');
@@ -1624,7 +1640,7 @@ function renderMyCards(){
 
 function renderRival(){
   if(isTactical()){
-    $('rivalList').innerHTML=`<div class="list-item">La mano rival está oculta: ${state.tactical.B.hand.length} jugadores y ${state.tactical.B.tactics.length} tácticas. Solo ves la carta y la táctica que revela en el duelo. Mazo: ${state.tactical.B.pile.length} · Descarte: ${state.tactical.B.discard.length}.</div><details class="list-item"><summary>Plantilla pública rival · no indica su mano</summary>${state.awayCards.map(p=>`<p>${p.name} · ${p.role}<br>${Object.entries(STAT_LABELS).map(([stat,label])=>label+' '+p[stat]).join(' · ')}</p>`).join('')}</details>`;return;
+    $('rivalList').innerHTML=`<div class="list-item">La mano rival está oculta: ${state.tactical.B.hand.length} cartas (jugadores y tácticas). Tácticas por gastar esta parte: ${tacticalLeft('B')}/3. Solo ves la carta y la táctica que revela en el duelo. Mazo: ${state.tactical.B.pile.length} · Descarte: ${state.tactical.B.discard.length}.</div><details class="list-item"><summary>Plantilla pública rival · no indica su mano</summary>${state.awayCards.map(p=>`<p>${p.name} · ${p.role}<br>${Object.entries(STAT_LABELS).map(([stat,label])=>label+' '+p[stat]).join(' · ')}</p>`).join('')}</details>`;return;
   }
   const visibleCards=state.awayCards.filter(card => !state.usedAway.includes(card.id));
 
@@ -1659,7 +1675,7 @@ function renderRival(){
 function renderField(){
   $("fieldList").innerHTML=BOARD.map(cell=>`
     <div class="list-item">
-      <strong>${cell.label}${state.ball===cell.key ? " ⚽" : ""}</strong> · ${cell.shoot ? "Tiro" : STAT_LABELS[cell.stat]}
+      <strong>${cell.label}${state.ball===cell.key ? " ⚽" : ""}</strong> · ${cell.shoot ? "Tiro" : cell.choice ? cell.choice.map(s=>STAT_LABELS[s]).join(" o ")+" (elige el atacante)" : STAT_LABELS[cell.stat]}
     </div>
   `).join("");
 }
@@ -1732,9 +1748,9 @@ function advanceTime(){
     if(!isTactical()){state.usedHome=[];state.usedAway=[];}
     state.selectedCardId=null;
     state.pendingCpuCard=null;
-    addLog(isTactical()?"DESCANSO: se conservan las manos y los mazos.":"DESCANSO: se restablecen las 10 cartas de campo para ambos equipos.");
-    state.actionText=isTactical()?"Descanso. Se conservan las manos y las tácticas.":"Descanso. Se restablecen todas las cartas de campo.";
-    state.summaryText=isTactical()?"Continúa con tu mano; el descarte se baraja al agotar el mazo.":"Empieza la segunda parte con las 10 cartas disponibles de nuevo.";
+    addLog(isTactical()?"DESCANSO: las tácticas gastadas vuelven a cada mazo y se baraja. Puedes cambiar tus 3 tácticas.":"DESCANSO: se restablecen las 10 cartas de campo para ambos equipos.");
+    state.actionText=isTactical()?"Descanso. Recuperas las tácticas gastadas.":"Descanso. Se restablecen todas las cartas de campo.";
+    state.summaryText=isTactical()?"Las tácticas gastadas vuelven al mazo. Puedes cambiar tus tácticas antes de la primera jugada.":"Empieza la segunda parte con las 10 cartas disponibles de nuevo.";
   }
 
   if(state.time>=90){
@@ -1907,7 +1923,7 @@ function resolveTurn(){
 function restartMatch(){$('matchMode').value=state.mode||'classic';startMatch()}
 
 function selectCard(id){
-  if(isTactical()&&!tacticalCards('A').some(c=>c.id===id))return;
+  if(isTactical()&&(!tacticalCards('A').some(c=>c.id===id)||state.tactical.A.mustDiscard))return;
   if(state.matchEnded || state.resultPending || state.usedHome.includes(id) || (state.shotMode&&state.shotAttacker==='B')) return;
   state.selectedCardId=id;
   state.showLastResult=false;
@@ -2034,6 +2050,7 @@ function registerWebMCP(){
       $("homeSelect").value=String(input.homeIndex);
       $("awaySelect").value=String(input.awayIndex);
       startMatch();
+      if(!$("tacticModal")?.hidden&&$("gamePanel").classList.contains("hidden")) return {started:false,reason:"Elige 3 tácticas en pantalla para empezar el partido táctico."};
       return {started:true,home:state.homeTeam.team_name,away:state.awayTeam.team_name};
     }
   });
