@@ -1,4 +1,4 @@
-import {FIELD,KEEPER,RECIPES,convertPES,validateDatabase,validatePerson} from './pes-converter.mjs';
+import {FIELD,KEEPER,RECIPES,convertPES,convertSofifa,isSofifa,SOFIFA_RECIPES,SOFIFA_LABELS,validateDatabase,validatePerson} from './pes-converter.mjs';
 const $=id=>document.getElementById(id), DRAFT='editor2026_2027', FORM='editor2026_2027_form';
 let db, database, teamId=null, form=null, dirty=false, teamDirty=false, badge='', queue=Promise.resolve(), photoBusy=false, badgeBusy=false;
 const fresh=()=>({database_name:'Temporada 2026-2027',version:1,season:'2026-2027',teams:[]});
@@ -34,7 +34,7 @@ function showForm(){
   $('roleLabel').hidden=keeper;$('personRole').value=form.role||'';
   $('personForm').hidden=false;$('empty').hidden=true;$('personType').textContent=keeper?'PORTERO':'JUGADOR DE CAMPO';$('formTitle').textContent=form.personId==='new'?'Nueva carta':'Editar carta';$('personName').value=form.name;$('pesText').value=form.raw;
   $('stats').replaceChildren();$('recipes').replaceChildren();
-  for(const [k,label] of Object.entries(labels)){const l=text('label',label),input=document.createElement('input');input.id='stat-'+k;input.type='number';input.min='1';input.max='10';input.step='1';input.required=true;input.value=form.stats[k]??'';l.append(input);$('stats').append(l);const r=document.createElement('div');r.className='recipe';r.append(text('strong',label),text('span',RECIPES[k].join(' + ')));$('recipes').append(r);}
+  for(const [k,label] of Object.entries(labels)){const l=text('label',label),input=document.createElement('input');input.id='stat-'+k;input.type='number';input.min='1';input.max='10';input.step='1';input.required=true;input.value=form.stats[k]??'';l.append(input);$('stats').append(l);const r=document.createElement('div');r.className='recipe';r.append(text('strong',label),text('span','PES: '+RECIPES[k].join(' + ')+' · sofifa: '+SOFIFA_RECIPES[k].map(a=>SOFIFA_LABELS[a]).join(' + ')));$('recipes').append(r);}
   $('deletePerson').hidden=form.personId==='new';$('conversionStatus').textContent='';$('formSave').textContent='';updatePreview();
 }
 async function editPerson(kind,p=null){
@@ -55,14 +55,17 @@ $('badgeFile').onchange=guarded(async e=>{badgeBusy=true;try{const image=await i
 $('clearBadge').onclick=()=>{badge='';teamDirty=true;message('Pulsa Guardar equipo para quitar el escudo.');};
 $('deleteTeam').onclick=guarded(async()=>{const t=team();if(!t||!confirm(`¿Eliminar ${t.team_name} y su plantilla del borrador 2026–27? No afecta a la base activa del juego.`))return;database.teams=database.teams.filter(x=>x.team_id!==teamId);teamId=database.teams[0]?.team_id||null;form=null;dirty=false;teamDirty=false;await clearCheckpoint();await saveDraft();render();});
 $('personForm').oninput=()=>{if(form){checkpoint();updatePreview();}};
-$('convert').onclick=()=>{try{const result=convertPES($('pesText').value,form.kind);form.pes6=result.pes6;form.role=TacticalRules.inferRole(result)||form.role||'';form.name=result.name;form.raw=$('pesText').value;for(const k of Object.keys(form.stats))form.stats[k]=result[k];showForm();$('conversionStatus').className='';$('conversionStatus').textContent='Conversión lista. Revisa los valores y la posición antes de guardar.';checkpoint();}catch(e){$('conversionStatus').className='error';$('conversionStatus').textContent=e.message;}};
+$('convert').onclick=()=>{try{const text=$('pesText').value,sofifa=isSofifa(text),result=sofifa?convertSofifa(text,form.kind):convertPES(text,form.kind);
+  // sofifa: se queda solo con la parte útil de la página (sin menús ni comentarios).
+  if(sofifa)$('pesText').value=result.pes6.raw;
+  form.pes6=result.pes6;form.role=TacticalRules.inferRole(result)||form.role||'';form.name=result.name;form.raw=$('pesText').value;for(const k of Object.keys(form.stats))form.stats[k]=result[k];showForm();$('conversionStatus').className='';$('conversionStatus').textContent=(sofifa?`Conversión desde sofifa lista (${result.pes6.positions.join(' ')}). `:'Conversión lista. ')+'Revisa los valores y la posición antes de guardar.';checkpoint();}catch(e){$('conversionStatus').className='error';$('conversionStatus').textContent=e.message;}};
 $('photoFile').onchange=guarded(async e=>{const target=form;photoBusy=true;$('savePerson').disabled=true;try{const image=await imageData(e.target.files[0]);if(target===form&&image!==null){form.photo=image;checkpoint();updatePreview();}}finally{photoBusy=false;$('savePerson').disabled=false;e.target.value='';}});
 $('clearPhoto').onclick=()=>{form.photo='';checkpoint();updatePreview();};
 $('personForm').onsubmit=guarded(async e=>{
   e.preventDefault();if(photoBusy)throw new Error('Espera a que termine de cargar la foto.');if(teamDirty)throw new Error('Guarda primero los cambios del equipo.');capture();const t=team(),labels=form.kind==='keeper'?KEEPER:FIELD;
   const person={...form.original,name:form.name.trim(),avatar:form.original.avatar||(form.kind==='keeper'?'🧤':'⚽'),photo_data:form.photo,...Object.fromEntries(Object.entries(form.stats).map(([k,v])=>[k,Number(v)]))};
   if(form.kind!=='keeper'&&form.role){person.role=form.role;person.role_provisional=false;}
-  if(form.pes6&&form.pes6.raw!==form.raw)throw new Error('Has cambiado la ficha PES. Vuelve a convertirla antes de guardar.');
+  if(form.pes6&&form.pes6.raw!==form.raw)throw new Error('Has cambiado la ficha. Vuelve a convertirla antes de guardar.');
   if(form.pes6)person.pes6={...form.pes6};else if(form.raw.trim())person.pes6={raw:form.raw,conversion:null};validatePerson(person,labels);
   if(form.kind==='keeper')t.keeper=person;else if(form.personId==='new'){if(t.players.length>=10)throw new Error('El equipo ya tiene 10 jugadores de campo.');person.id=Math.max(0,...t.players.map(x=>x.id))+1;t.players.push(person);}else{person.id=form.personId;const index=t.players.findIndex(x=>x.id===person.id);if(index<0)throw new Error('La carta ya no existe.');t.players[index]=person;}
   await saveDraft();form=null;dirty=false;await clearCheckpoint();render();

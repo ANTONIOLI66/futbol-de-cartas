@@ -16,7 +16,7 @@
   if(ROLES[p?.role])return p.role;
   const f=p?.pes6?.fields||{},raw=f['registred positions']||f['registered positions']||f.positions||'';
   const pos=String(raw).replace(/★/g,'').trim().split(/[, /]+/)[0].toUpperCase();
-  if(['CB','CWP','SW','SB','WB'].includes(pos))return 'DEF';
+  if(['CB','CBT','CWP','SW','SB','WB'].includes(pos))return 'DEF';
   if(['DMF','CMF','AMF','SMF','DM','CM','AM','SM'].includes(pos))return 'MED';
   if(['CF','SS','WF','ST'].includes(pos))return 'DEL';return null;
  }
